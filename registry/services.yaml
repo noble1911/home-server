@@ -94,6 +94,7 @@ services:
   - { name: modern-combat, project: modern-combat, container: modern-combat, host_port: 3004 }  # Modern Combat game + multiplayer relay (/ws) — games.noblehaus.uk/modern-combat/
   - { name: tycoon-town, project: tycoon-town, container: tycoon-town, host_port: 3005 }  # Tycoon Town game + online server (Node, /ws) — games.noblehaus.uk/tycoon-town/
   - { name: froths-party, project: froths-party, container: froths-party, host_port: 3006 }  # Froths Party party games (Node + Socket.IO) — games.noblehaus.uk/froths/
+  - { name: sneaky-santa, project: sneaky-santa, container: sneaky-santa, host_port: 3012 }  # Sneaky Santa Secret Santa party game (Node + Socket.IO, Kokoro am_santa voice) — games.noblehaus.uk/sneaky-santa/
 
   # ── vector-llm ───────────────────────────────────────────────────
   # vector-llm itself runs as a host Python process (no container). Its compose
