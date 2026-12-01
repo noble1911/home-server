@@ -134,6 +134,7 @@ port or adding a service**, and run `registry/doctor.sh` to check for drift agai
 | **modern-combat** | `~/modern-combat` | Modern Combat — Close Combat-style tactics; Node game server + multiplayer relay in one container, port 3004 (`modern-combat`); at games.noblehaus.uk/modern-combat/ | Running |
 | **tycoon-town** | `~/tycoon-town` | Tycoon Town — property-trading game; Node server + online multiplayer relay in one container, port 3005 (`tycoon-town`); at games.noblehaus.uk/tycoon-town/ | Running |
 | **froths-party** | `~/froths-party` | Froths Party — Jackbox-style party games for phones (Node + Socket.IO), port 3006 (`froths-party`); at games.noblehaus.uk/froths/ | Running |
+| **sneaky-santa** | `~/sneaky-santa` | Sneaky Santa — Secret Santa party game for 3–20 phones + TV (Node + Socket.IO; gifts read aloud by Kokoro `am_santa`), port 3012 (`sneaky-santa`); at games.noblehaus.uk/sneaky-santa/ | Running |
 | **vector-llm** | `~/vector-llm` | Always-on-mic LLM brain for the Anki Vector robot (host Python process; its compose provides the shared `ollama` container) | Paused (2026-05-25) |
 | **wire-pod-backup** | `~/wire-pod-backup` | Backup/escrow data for wire-pod (Anki Vector auth) | Not a service |
 
@@ -271,4 +272,4 @@ home-server/
 - **Create issues for discovered work** — don't let insights get lost between sessions
 - **BookTool replaced Readarr** — uses Open Library for search, Prowlarr + qBit for downloads
 - **CI/CD exists** — `.github/workflows/` has build-and-push and CI pipelines
-- **`registry/` is the source of truth for the shared box** — every project on the Mac Mini, its host ports, shared-service contracts, and Cloudflare routes. Update `REGISTRY.md` + `services.yaml` and run `registry/doctor.sh` when you add/move/remove a service. Co-hosted projects: esp-gateway (:8770), the games site (games-gateway :3010 → dont-lie :3001, super-skidmarks :3002, gunpey :3003, modern-combat :3004, tycoon-town :3005, froths-party :3006; `docs/17-games.md`), vector-llm (paused)
+- **`registry/` is the source of truth for the shared box** — every project on the Mac Mini, its host ports, shared-service contracts, and Cloudflare routes. Update `REGISTRY.md` + `services.yaml` and run `registry/doctor.sh` when you add/move/remove a service. Co-hosted projects: esp-gateway (:8770), the games site (games-gateway :3010 → dont-lie :3001, super-skidmarks :3002, gunpey :3003, modern-combat :3004, tycoon-town :3005, froths-party :3006, sneaky-santa :3012; `docs/17-games.md`), vector-llm (paused)
