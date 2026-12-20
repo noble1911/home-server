@@ -21,7 +21,7 @@ from typing import Any
 import aiohttp
 
 from .base import Tool
-from .qbit_auth import add_succeeded, login_succeeded, session_cookie
+from .qbit_auth import add_is_pending, add_succeeded, login_succeeded, session_cookie
 
 logger = logging.getLogger(__name__)
 
@@ -313,6 +313,9 @@ class QBittorrentTool(Tool):
             return f"Error: qBittorrent refused the torrent (HTTP {status}: {str(body)[:120]})."
         where = _CATEGORY_PATHS[category] or "/downloads/Complete"
         note = ""
+        if add_is_pending(status, body):
+            note = (" qBittorrent accepted the link and is fetching the .torrent in the background;"
+                    " if the link is dead it won't appear, so check the list in a minute.")
         if category in ("movies", "tv", "anime"):
             note = (" Note: added directly, so Radarr/Sonarr will not import it — it will land in "
                     "Downloads/Complete and needs filing from the dashboard's Media inbox.")

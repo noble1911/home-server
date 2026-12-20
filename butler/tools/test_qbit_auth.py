@@ -4,7 +4,7 @@ from http.cookies import SimpleCookie
 
 import httpx
 
-from .qbit_auth import add_succeeded, login_succeeded, session_cookie
+from .qbit_auth import add_is_pending, add_succeeded, login_succeeded, session_cookie
 
 
 def test_login_old_and_new():
@@ -30,3 +30,7 @@ def test_add_old_and_new():
     assert not add_succeeded(200, {"success_count": 0, "failure_count": 1, "pending_count": 0})
     assert not add_succeeded(200, "Fails.")
     assert not add_succeeded(415, "")
+    assert add_succeeded(202, "")                # 5.3: .torrent URL fetched in the background
+    assert add_is_pending(202, "")
+    assert add_is_pending(200, {"success_count": 0, "pending_count": 1})
+    assert not add_is_pending(200, {"success_count": 1, "pending_count": 0})

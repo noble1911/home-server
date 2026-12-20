@@ -22,6 +22,8 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import logging
 import re
@@ -44,6 +46,10 @@ GOOGLE_BOOKS_URL = "https://www.googleapis.com/books/v1/volumes"
 # Keyless, unlike Google Books, whose anonymous quota is shared by everyone and
 # is often used up (429 for the whole day).
 ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
+
+# Try this many releases before giving up (dead indexer links are common).
+MAX_ADD_ATTEMPTS = 3
+TORRENT_FETCH_TIMEOUT = 30
 
 # Words to strip from query on fallback retry (format-specific noise)
 _FORMAT_NOISE = re.compile(
@@ -86,6 +92,74 @@ async def _qbit_body(resp: aiohttp.ClientResponse) -> Any:
         return json.loads(text)
     except ValueError:
         return text
+
+
+def _norm(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def _title_score(result: dict, title: str) -> int:
+    """2 if the release name starts with the book title, 1 if it contains it, else 0.
+
+    Stops "Skyward" from matching "Defiant, Skyward (04)" ahead of "Skyward by ...".
+    """
+    if not title:
+        return 0
+    t, r = _norm(title), _norm(result.get("title") or "")
+    if not t:
+        return 0
+    if r.startswith(t):
+        return 2
+    return 1 if t in r else 0
+
+
+def _magnet_infohash(magnet: str) -> str | None:
+    """Lowercase hex v1 infohash from a magnet URI (hex or base32 form)."""
+    m = re.search(r"xt=urn:btih:([A-Za-z0-9]+)", magnet)
+    if not m:
+        return None
+    h = m.group(1)
+    if len(h) == 40:
+        return h.lower()
+    if len(h) == 32:
+        try:
+            return base64.b32decode(h.upper()).hex()
+        except ValueError:
+            return None
+    return None
+
+
+def _bencode_end(data: bytes, i: int) -> int:
+    """Index just past the bencoded value starting at ``data[i]``."""
+    c = data[i:i + 1]
+    if c == b"i":
+        return data.index(b"e", i) + 1
+    if c in (b"l", b"d"):
+        i += 1
+        while data[i:i + 1] != b"e":
+            i = _bencode_end(data, i)
+        return i + 1
+    colon = data.index(b":", i)
+    return colon + 1 + int(data[i:colon])
+
+
+def _torrent_infohash(data: bytes) -> str | None:
+    """SHA-1 of the bencoded ``info`` dict of a .torrent file, or None."""
+    try:
+        if data[:1] != b"d":
+            return None
+        i = 1
+        while data[i:i + 1] != b"e":
+            key_end = _bencode_end(data, i)
+            colon = data.index(b":", i)
+            key = data[colon + 1:key_end]
+            value_end = _bencode_end(data, key_end)
+            if key == b"info":
+                return hashlib.sha1(data[key_end:value_end]).hexdigest()
+            i = value_end
+    except (ValueError, IndexError):
+        return None
+    return None
 
 
 class BookTool(Tool):
@@ -160,6 +234,14 @@ class BookTool(Tool):
                         "For download, be specific (e.g. 'Dune Frank Herbert epub')."
                     ),
                 },
+                "title": {
+                    "type": "string",
+                    "description": (
+                        "For download: just the book's title (e.g. 'Starsight'). "
+                        "Used to pick the release for that exact book, not another "
+                        "volume of the series that mentions it."
+                    ),
+                },
                 "format": {
                     "type": "string",
                     "enum": ["audiobook", "ebook"],
@@ -184,7 +266,7 @@ class BookTool(Tool):
                 return await self._search(query)
             elif action == "download":
                 fmt = kwargs.get("format", "ebook")
-                return await self._download(query, fmt=fmt)
+                return await self._download(query, fmt=fmt, title=(kwargs.get("title") or "").strip())
             else:
                 return f"Error: Unknown action '{action}'"
         except aiohttp.ClientError as e:
@@ -323,7 +405,7 @@ class BookTool(Tool):
     # Download via Prowlarr → qBittorrent
     # ------------------------------------------------------------------
 
-    async def _download(self, query: str, fmt: str = "ebook") -> str:
+    async def _download(self, query: str, fmt: str = "ebook", title: str = "") -> str:
         """Search Prowlarr for book torrents and send the best one to qBittorrent."""
         if not self.prowlarr_api_key:
             return "Error: PROWLARR_API_KEY not configured."
@@ -366,12 +448,25 @@ class BookTool(Tool):
         if not results:
             return f"No torrents found for '{query}'. Try a different search term."
 
-        # 2. Pick the best result for the requested format, then by seeders.
-        results = [r for r in results if r.get("downloadUrl")]
+        # 2. Rank: the right book first (when we know its title), then the
+        #    requested format, then seeders.
+        results = [r for r in results if r.get("downloadUrl") or r.get("magnetUrl")]
         if not results:
             return f"Found results but no downloadable torrents for '{query}'."
+        if title:
+            matching = [r for r in results if _title_score(r, title) > 0]
+            if not matching:
+                names = "; ".join(r.get("title", "?")[:60] for r in results[:5])
+                return (
+                    f"No release found whose name contains the title '{title}'. "
+                    f"Top results were: {names}. Ask the user before picking one."
+                )
+            results = matching
 
-        results.sort(key=lambda r: (_format_score(r, fmt), r.get("seeders", 0) or 0), reverse=True)
+        def rank(r: dict) -> tuple:
+            return (_title_score(r, title), _format_score(r, fmt), r.get("seeders", 0) or 0)
+
+        results.sort(key=rank, reverse=True)
         best = results[0]
         if _format_score(best, fmt) < 0:
             size_mb = (best.get("size", 0) or 0) / (1024 ** 2)
@@ -381,38 +476,48 @@ class BookTool(Tool):
                 f"{'an audiobook or collection' if fmt == 'ebook' else 'an ebook'}. "
                 "Ask the user whether that is acceptable before downloading it."
             )
+        candidates = [r for r in results if _format_score(r, fmt) >= 0][:MAX_ADD_ATTEMPTS]
 
-        title = best.get("title", "Unknown")
-        size_mb = (best.get("size", 0) or 0) / (1024 ** 2)
-        seeders = best.get("seeders", 0)
-        indexer = best.get("indexer", "Unknown")
-        download_url = best["downloadUrl"]
+        category = "audiobooks" if fmt == "audiobook" else "ebooks"
+        savepath = f"/{category}"
 
-        # 3. Send to qBittorrent with format-aware path
-        if fmt == "audiobook":
-            savepath = "/audiobooks"
-            category = "audiobooks"
-        else:
-            savepath = "/ebooks"
-            category = "ebooks"
+        # 3. Add the best candidate; if its link is dead or qBittorrent refuses
+        #    it, fall through to the next one.
+        existing = await self._qbit_existing()
+        failures: list[str] = []
+        for cand in candidates:
+            name = cand.get("title", "Unknown")
+            payload = await self._resolve_torrent(cand)
+            if isinstance(payload, str):
+                failures.append(f"{name[:60]} ({cand.get('indexer', '?')}): {payload}")
+                continue
+            kind, data = payload
+            infohash = _magnet_infohash(data) if kind == "magnet" else _torrent_infohash(data)
+            if infohash and infohash in existing:
+                have = existing[infohash]
+                return (
+                    f"Already in qBittorrent: '{have.get('name', name)}' "
+                    f"({round((have.get('progress') or 0) * 100)}% done, "
+                    f"category {have.get('category') or 'none'}). Nothing new was added."
+                )
+            err = await self._qbit_add(kind, data, category=category, savepath=savepath)
+            if err:
+                failures.append(f"{name[:60]} ({cand.get('indexer', '?')}): {err}")
+                continue
 
-        add_result = await self._qbit_add(
-            download_url, category=category, savepath=savepath
-        )
-        if add_result is not None:
-            return add_result  # Error message
+            size_mb = (cand.get("size", 0) or 0) / (1024 ** 2)
+            note = ""
+            if failures:
+                note = f"\n(Skipped {len(failures)} release(s) that failed: {'; '.join(failures)})"
+            return (
+                f"Downloading {fmt}: {name}\n"
+                f"Size: {size_mb:.1f} MB | Seeders: {cand.get('seeders', 0)} | "
+                f"Source: {cand.get('indexer', 'Unknown')}\n"
+                f"Sent to qBittorrent (category: {category}). "
+                f"It will appear in Audiobookshelf once complete." + note
+            )
 
-        alternatives = ", ".join(
-            f"{r.get('title', '?')[:60]} ({(r.get('size', 0) or 0) / (1024 ** 2):.0f} MB, {r.get('seeders', 0)} seeders)"
-            for r in results[1:4]
-        )
-        return (
-            f"Downloading {fmt}: {title}\n"
-            f"Size: {size_mb:.1f} MB | Seeders: {seeders} | Source: {indexer}\n"
-            f"Sent to qBittorrent (category: {category}). "
-            f"It will appear in Audiobookshelf once complete."
-            + (f"\nOther candidates: {alternatives}" if alternatives else "")
-        )
+        return "Error: couldn't add any of the top releases. " + "; ".join(failures)
 
     # ------------------------------------------------------------------
     # qBittorrent helpers
@@ -436,40 +541,96 @@ class BookTool(Tool):
         except Exception as e:
             return f"Error connecting to qBittorrent: {e}"
 
+    async def _qbit_existing(self, *, retry: bool = True) -> dict[str, dict]:
+        """Torrents already in qBittorrent, keyed by lowercase v1 infohash."""
+        if not self._qbit_sid and await self._qbit_login():
+            return {}
+        session = await self._get_session()
+        try:
+            async with session.get(
+                f"{self.qbit_url}/api/v2/torrents/info", cookies=self._qbit_sid,
+            ) as resp:
+                if resp.status == 403 and retry and not await self._qbit_login():
+                    return await self._qbit_existing(retry=False)
+                if resp.status != 200:
+                    return {}
+                torrents = await resp.json(content_type=None)
+        except Exception:
+            return {}
+        return {t["hash"].lower(): t for t in torrents or [] if t.get("hash")}
+
+    async def _resolve_torrent(self, result: dict) -> tuple[str, Any] | str:
+        """Turn a Prowlarr result into ``("magnet", uri)`` or ``("file", bytes)``.
+
+        Prefers the magnet link: qBittorrent adds it synchronously. Otherwise
+        fetch the .torrent here instead of handing qBittorrent the Prowlarr URL:
+        from 5.3 qBittorrent fetches URLs in the background (HTTP 202), so a dead
+        indexer link would fail silently. Returns an error string on failure.
+        """
+        magnet = result.get("magnetUrl") or ""
+        if magnet.startswith("magnet:"):
+            return ("magnet", magnet)
+        url = result.get("downloadUrl") or magnet
+        if not url:
+            return "no download link"
+        session = await self._get_session()
+        try:
+            for _ in range(5):  # follow redirects by hand: one may lead to a magnet
+                async with session.get(
+                    url,
+                    allow_redirects=False,
+                    timeout=aiohttp.ClientTimeout(total=TORRENT_FETCH_TIMEOUT),
+                ) as resp:
+                    if resp.status in (301, 302, 303, 307, 308):
+                        url = resp.headers.get("Location", "")
+                        if url.startswith("magnet:"):
+                            return ("magnet", url)
+                        continue
+                    body = await resp.read()
+                    if resp.status == 200 and body.startswith(b"d"):
+                        return ("file", body)
+                    return f"indexer link failed (HTTP {resp.status})"
+            return "too many redirects"
+        except (aiohttp.ClientError, TimeoutError) as e:
+            return f"indexer link failed ({e.__class__.__name__})"
+
     async def _qbit_add(
-        self, download_url: str, category: str = "", savepath: str = ""
+        self,
+        kind: str,
+        data: Any,
+        category: str = "",
+        savepath: str = "",
+        *,
+        retry: bool = True,
     ) -> str | None:
-        """Add a torrent to qBittorrent. Returns error message or None on success."""
+        """Add a magnet URI or .torrent bytes. Returns an error message, or None on success."""
         if not self._qbit_sid:
             err = await self._qbit_login()
             if err:
                 return err
 
-        session = await self._get_session()
-        data: dict[str, str] = {"urls": download_url}
+        form = aiohttp.FormData()
+        if kind == "magnet":
+            form.add_field("urls", data)
+        else:
+            form.add_field(
+                "torrents", data, filename="book.torrent", content_type="application/x-bittorrent",
+            )
         if category:
-            data["category"] = category
+            form.add_field("category", category)
         if savepath:
-            data["savepath"] = savepath
+            form.add_field("savepath", savepath)
 
+        session = await self._get_session()
         async with session.post(
-            f"{self.qbit_url}/api/v2/torrents/add",
-            data=data,
-            cookies=self._qbit_sid,
+            f"{self.qbit_url}/api/v2/torrents/add", data=form, cookies=self._qbit_sid,
         ) as resp:
-            if resp.status == 403:
-                # Re-login and retry once
+            if resp.status == 403 and retry:
                 err = await self._qbit_login()
-                if err:
-                    return err
-                async with session.post(
-                    f"{self.qbit_url}/api/v2/torrents/add",
-                    data=data,
-                    cookies=self._qbit_sid,
-                ) as retry_resp:
-                    if not add_succeeded(retry_resp.status, await _qbit_body(retry_resp)):
-                        return f"Error: qBittorrent rejected the torrent (HTTP {retry_resp.status})"
-            elif not add_succeeded(resp.status, await _qbit_body(resp)):
-                return f"Error: qBittorrent rejected the torrent (HTTP {resp.status})"
-
+                return err or await self._qbit_add(kind, data, category, savepath, retry=False)
+            body = await _qbit_body(resp)
+            if resp.status == 409:
+                return "qBittorrent already has this torrent"
+            if not add_succeeded(resp.status, body):
+                return f"qBittorrent refused it (HTTP {resp.status}: {str(body)[:80]})"
         return None
