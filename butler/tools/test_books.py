@@ -8,9 +8,10 @@ from unittest.mock import AsyncMock
 import aiohttp
 import pytest
 
-from .books import GOOGLE_BOOKS_URL, OPEN_LIBRARY_URL, BookTool
+from .books import GOOGLE_BOOKS_URL, ITUNES_SEARCH_URL, OPEN_LIBRARY_URL, BookTool
 
 OL_DATA = {"docs": [{"title": "Skyward", "author_name": ["Brandon Sanderson"], "first_publish_year": 2018}]}
+IT_DATA = {"results": [{"trackName": "Skyward", "artistName": "Brandon Sanderson", "releaseDate": "2018-11-06T08:00:00Z"}]}
 GB_DATA = {"items": [{"volumeInfo": {"title": "Skyward", "authors": ["Brandon Sanderson"], "publishedDate": "2018-11-06"}}]}
 
 
@@ -44,8 +45,15 @@ class TestSearch:
         assert tool._get_json.await_args.args[1] == {"q": "Skyward", "maxResults": 5}
 
     @pytest.mark.asyncio
-    async def test_both_down(self, tool):
-        tool._get_json.side_effect = [aiohttp.ClientConnectionError("x"), (500, None)]
+    async def test_falls_back_to_itunes_when_google_is_rate_limited(self, tool):
+        tool._get_json.side_effect = [aiohttp.ClientConnectionError("x"), (429, None), (200, IT_DATA)]
+        out = await tool.execute(action="search", query="Skyward")
+        assert "1. Skyward by Brandon Sanderson (2018)" in out
+        assert tool._get_json.await_args.args[0] == ITUNES_SEARCH_URL
+
+    @pytest.mark.asyncio
+    async def test_all_down(self, tool):
+        tool._get_json.side_effect = [aiohttp.ClientConnectionError("x"), (500, None), TimeoutError()]
         out = await tool.execute(action="search", query="Skyward")
         assert out.startswith("Error: Book search is unavailable")
 
