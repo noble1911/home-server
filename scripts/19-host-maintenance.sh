@@ -3,6 +3,7 @@
 #   uk.noblehaus.boot-recover            at login: wait for the drive, start containers that failed
 #   uk.noblehaus.media-analysis-restart  04:00 daily: restart macOS's leaking media-analysis daemons
 #   uk.noblehaus.kids-movies             05:00 daily: move kids' films into the Kids Movies library
+#   uk.noblehaus.mam-dynamic-ip          at login + 06:00 daily: tell MyAnonamouse our current IP
 # See docs/19-host-maintenance.md. Idempotent: re-run to update.
 
 set -euo pipefail
@@ -76,4 +77,15 @@ else
     echo "  ! host-agent venv not found; run scripts/16-host-agent.sh first, then re-run this for kids-movies"
 fi
 
-echo -e "${GREEN}✓${NC} Logs: ~/Library/Logs/boot-recover.log, ~/Library/Logs/media-analysis-restart.log, ~/Library/Logs/kids-movies.log"
+install_agent uk.noblehaus.mam-dynamic-ip /usr/bin/python3 "${SCRIPT_DIR}/mam-dynamic-ip.py" \
+"    <key>RunAtLoad</key>
+    <true/>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>6</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>"
+
+echo -e "${GREEN}✓${NC} Logs: ~/Library/Logs/boot-recover.log, ~/Library/Logs/media-analysis-restart.log, ~/Library/Logs/kids-movies.log, ~/Library/Logs/mam-dynamic-ip.log"
