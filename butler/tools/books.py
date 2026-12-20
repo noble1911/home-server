@@ -1,7 +1,7 @@
 """Book search and download tool for Butler.
 
-Searches for books via Open Library (falling back to Google Books when Open
-Library is unreachable), finds torrents via Prowlarr,
+Searches for books via Open Library (falling back to Google Books, then the
+iTunes Search API, when it is unreachable), finds torrents via Prowlarr,
 and sends them to qBittorrent for download — bypassing the unreliable
 Readarr/Bookshelf metadata chain entirely.
 
@@ -39,6 +39,9 @@ METADATA_TIMEOUT = 15
 
 OPEN_LIBRARY_URL = "https://openlibrary.org/search.json"
 GOOGLE_BOOKS_URL = "https://www.googleapis.com/books/v1/volumes"
+# Keyless, unlike Google Books, whose anonymous quota is shared by everyone and
+# is often used up (429 for the whole day).
+ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
 
 # Words to strip from query on fallback retry (format-specific noise)
 _FORMAT_NOISE = re.compile(
@@ -201,7 +204,7 @@ class BookTool(Tool):
             return resp.status, await resp.json(content_type=None)
 
     # ------------------------------------------------------------------
-    # Search via Open Library (Google Books fallback)
+    # Search via Open Library (Google Books, then iTunes, as fallbacks)
     # ------------------------------------------------------------------
 
     async def _search_open_library(self, query: str) -> list[tuple[str, str, Any]] | None:
@@ -255,13 +258,41 @@ class BookTool(Tool):
             ))
         return books
 
+    async def _search_itunes(self, query: str) -> list[tuple[str, str, Any]] | None:
+        """Return ``[(title, authors, year)]`` from Apple Books, or None if unavailable."""
+        try:
+            status, data = await self._get_json(
+                ITUNES_SEARCH_URL,
+                {"term": query, "media": "ebook", "limit": 5},
+                timeout=METADATA_TIMEOUT,
+            )
+        except (aiohttp.ClientError, TimeoutError) as e:
+            logger.warning("iTunes Search unavailable: %s", e)
+            return None
+        if status != 200 or not isinstance(data, dict):
+            logger.warning("iTunes Search returned HTTP %s", status)
+            return None
+        return [
+            (
+                r.get("trackName", "Unknown"),
+                r.get("artistName") or "Unknown",
+                (r.get("releaseDate") or "")[:4],
+            )
+            for r in data.get("results") or []
+        ]
+
     async def _search(self, query: str) -> str:
-        """Search Open Library for books, falling back to Google Books."""
+        """Search Open Library for books, falling back to Google Books, then iTunes."""
         books = await self._search_open_library(query)
         if books is None:
             books = await self._search_google_books(query)
         if books is None:
-            return "Error: Book search is unavailable (Open Library and Google Books both failed)."
+            books = await self._search_itunes(query)
+        if books is None:
+            return (
+                "Error: Book search is unavailable "
+                "(Open Library, Google Books and iTunes all failed)."
+            )
 
         if not books:
             return f"No books found for '{query}'."
