@@ -21,6 +21,7 @@ export interface SSECallbacks<T> {
  *
  * SSE format expected:
  *   data: {"type":"text_delta","delta":"hi"}\n\n
+ *   : keepalive\n\n          (comment — ignored; keeps proxies from timing out)
  *   data: [DONE]\n\n
  */
 export async function streamSSE<T>(
@@ -92,24 +93,28 @@ export async function streamSSE<T>(
       buffer += decoder.decode(value, { stream: true })
 
       // Split on double-newline (SSE event boundary)
-      const parts = buffer.split('\n\n')
+      const parts = buffer.replace(/\r\n/g, '\n').split('\n\n')
       // Keep the last (potentially incomplete) part in the buffer
       buffer = parts.pop() || ''
 
       for (const part of parts) {
-        const line = part.trim()
-        if (!line.startsWith('data: ')) continue
+        // An event may span several lines; lines starting with ":" are
+        // comments (server keepalives) and carry no data.
+        for (const rawLine of part.split('\n')) {
+          const line = rawLine.trim()
+          if (!line.startsWith('data: ')) continue
 
-        const payload = line.slice(6) // strip "data: "
-        if (payload === '[DONE]') {
-          callbacks.onDone?.()
-          return
-        }
+          const payload = line.slice(6) // strip "data: "
+          if (payload === '[DONE]') {
+            callbacks.onDone?.()
+            return
+          }
 
-        try {
-          callbacks.onEvent(JSON.parse(payload) as T)
-        } catch {
-          // Skip malformed JSON lines
+          try {
+            callbacks.onEvent(JSON.parse(payload) as T)
+          } catch {
+            // Skip malformed JSON lines
+          }
         }
       }
     }

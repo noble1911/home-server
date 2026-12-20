@@ -19,7 +19,7 @@ interface ConversationState {
   // Actions
   addMessage: (message: Message) => void
   prependMessages: (messages: Message[]) => void
-  updateMessage: (id: string, updates: Partial<Pick<Message, 'content' | 'toolStatus'>>) => void
+  updateMessage: (id: string, updates: Partial<Pick<Message, 'content' | 'toolStatus' | 'pending'>>) => void
   setMessages: (messages: Message[]) => void
   clearMessages: () => void
   setConnectionStatus: (status: ConnectionStatus) => void

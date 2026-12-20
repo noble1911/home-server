@@ -46,6 +46,8 @@ export interface UseChatStreamReturn {
 export function useChatStream(): UseChatStreamReturn {
   const { addMessage, updateMessage, setVoiceStatus } = useConversationStore()
   const abortRef = useRef<AbortController | null>(null)
+  // Butler-mode reply still streaming, if any — see the unmount effect.
+  const inFlightRef = useRef<string | null>(null)
   const [isStreaming, setIsStreaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -56,8 +58,18 @@ export function useChatStream(): UseChatStreamReturn {
     setVoiceStatus('idle')
   }, [setVoiceStatus])
 
-  // Abort on unmount
-  useEffect(() => () => { abortRef.current?.abort() }, [])
+  // Abort on unmount. The server keeps generating and saves the reply to
+  // history, so flag the placeholder as pending and Home picks it up later.
+  useEffect(() => () => {
+    if (inFlightRef.current) {
+      useConversationStore.getState().updateMessage(inFlightRef.current, {
+        pending: true,
+        toolStatus: 'Still working on it...',
+      })
+      inFlightRef.current = null
+    }
+    abortRef.current?.abort()
+  }, [])
 
   const sendMessage = useCallback((content: string, image?: ImagePayload, mode: 'butler' | 'claude_code' = 'butler') => {
     // Abort any in-flight stream
@@ -94,6 +106,11 @@ export function useChatStream(): UseChatStreamReturn {
 
     const controller = new AbortController()
     abortRef.current = controller
+    // Only /chat/stream finishes server-side after a disconnect.
+    inFlightRef.current = isClaudeCode ? null : assistantId
+    const settle = () => {
+      if (inFlightRef.current === assistantId) inFlightRef.current = null
+    }
 
     let accumulated = ''
 
@@ -122,6 +139,7 @@ export function useChatStream(): UseChatStreamReturn {
           }
         },
         onError(err) {
+          settle()
           const msg = err.message || 'Something went wrong'
           setError(msg)
           // If we never got content, remove the empty placeholder
@@ -132,6 +150,7 @@ export function useChatStream(): UseChatStreamReturn {
           setVoiceStatus('idle')
         },
         onDone() {
+          settle()
           setIsStreaming(false)
           setVoiceStatus('idle')
         },

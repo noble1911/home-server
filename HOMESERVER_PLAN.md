@@ -154,7 +154,9 @@
 |---------|----------|---------|------------|------------|------------|------|
 | [**Audiobookshelf**](https://www.audiobookshelf.org/) | [audiobookshelf.org](https://www.audiobookshelf.org/) | Ebook + audiobook library, reading, streaming (native mobile apps) | Docker container | 200MB | 400MB | 13378 |
 
-> **Note (2026-10-30):** Calibre-Web, Readarr, Shelfarr and then LazyLibrarian have all been removed. Books are found and downloaded by asking Butler: BookTool (`butler/tools/books.py`) searches Open Library, finds a torrent via Prowlarr, and has qBittorrent save it straight into the Audiobookshelf library folders (`Books/eBooks`, `Books/Audiobooks`). LazyLibrarian went because it wasn't useful and it had no working login (multi-user is broken upstream), so its public hostname was open to anyone.
+> **Note (2026-10-30):** Calibre-Web, Readarr, Shelfarr and then LazyLibrarian have all been removed. Books are found and downloaded by asking Butler: BookTool (`butler/tools/books.py`) searches Open Library (Google Books if Open Library is down), finds a torrent via Prowlarr (query variants run in parallel; each takes ~40 s, so the timeout is 90 s), and has qBittorrent save it straight into the Audiobookshelf library folders (`Books/eBooks`, `Books/Audiobooks`). LazyLibrarian went because it wasn't useful and it had no working login (multi-user is broken upstream), so its public hostname was open to anyone.
+
+> **Note (2026-12-20, #232):** PWA chat (`/api/chat/stream`) runs generation as a detached task and sends `: keepalive` SSE comments every 15 s while tools run, since Cloudflare drops requests idle for ~100 s. If the app leaves the chat screen mid-reply, the reply still finishes and is saved to `butler.conversation_history`; the chat screen polls history until it appears.
 
 > **Ebook Access Methods:** Audiobookshelf serves ebooks via browser (built-in EPUB reader), native iOS/Android apps with offline downloads, and progress sync across devices. See [Ebook Reading Guide](docs/ebook-reading-guide.md) for setup.
 
