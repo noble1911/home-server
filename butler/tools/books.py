@@ -22,6 +22,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from typing import Any
@@ -29,6 +30,7 @@ from typing import Any
 import aiohttp
 
 from .base import Tool
+from .qbit_auth import add_succeeded, login_succeeded, session_cookie
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +79,15 @@ def _format_score(result: dict, fmt: str) -> int:
     return score
 
 
+async def _qbit_body(resp: aiohttp.ClientResponse) -> Any:
+    """qBittorrent reply as JSON if it is JSON (5.3+), else as text."""
+    text = await resp.text()
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
 class BookTool(Tool):
     """Search and download books via Open Library + Prowlarr + qBittorrent.
 
@@ -101,7 +112,7 @@ class BookTool(Tool):
         self.qbit_pass = qbit_pass
         self.timeout = aiohttp.ClientTimeout(total=timeout)
         self._session: aiohttp.ClientSession | None = None
-        self._qbit_sid: str | None = None
+        self._qbit_sid: dict[str, str] | None = None  # session cookie, {name: value}
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -415,12 +426,12 @@ class BookTool(Tool):
                 f"{self.qbit_url}/api/v2/auth/login",
                 data={"username": self.qbit_user, "password": self.qbit_pass},
             ) as resp:
-                if resp.status != 200 or (await resp.text()).strip() != "Ok.":
+                if not login_succeeded(resp.status, await resp.text()):
                     return "Error: Failed to authenticate with qBittorrent."
-                sid = resp.cookies.get("SID")
+                sid = session_cookie(resp.cookies)
                 if not sid:
-                    return "Error: No SID cookie from qBittorrent."
-                self._qbit_sid = sid.value
+                    return "Error: No session cookie from qBittorrent."
+                self._qbit_sid = sid
                 return None
         except Exception as e:
             return f"Error connecting to qBittorrent: {e}"
@@ -444,7 +455,7 @@ class BookTool(Tool):
         async with session.post(
             f"{self.qbit_url}/api/v2/torrents/add",
             data=data,
-            cookies={"SID": self._qbit_sid},
+            cookies=self._qbit_sid,
         ) as resp:
             if resp.status == 403:
                 # Re-login and retry once
@@ -454,11 +465,11 @@ class BookTool(Tool):
                 async with session.post(
                     f"{self.qbit_url}/api/v2/torrents/add",
                     data=data,
-                    cookies={"SID": self._qbit_sid},
+                    cookies=self._qbit_sid,
                 ) as retry_resp:
-                    if retry_resp.status != 200:
-                        return f"Error: qBittorrent returned HTTP {retry_resp.status}"
-            elif resp.status != 200:
-                return f"Error: qBittorrent returned HTTP {resp.status}"
+                    if not add_succeeded(retry_resp.status, await _qbit_body(retry_resp)):
+                        return f"Error: qBittorrent rejected the torrent (HTTP {retry_resp.status})"
+            elif not add_succeeded(resp.status, await _qbit_body(resp)):
+                return f"Error: qBittorrent rejected the torrent (HTTP {resp.status})"
 
         return None
