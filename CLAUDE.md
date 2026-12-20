@@ -112,7 +112,7 @@ The Mac Mini is set up and all Docker stacks are deployed via OrbStack. Active w
 ### Native Services (not Docker)
 | Service | Description | Status |
 |---------|-------------|--------|
-| **Jellyfin** | Media streaming — native `/Applications/Jellyfin.app`, 10.11.11 arm64 as of 2026-09-06 (uses VideoToolbox HW transcode; Docker container retired 2026-05-25). Upgrade = swap the app bundle from repo.jellyfin.org macOS arm64 dmg; backups in `/Volumes/HomeServer/Backups/jellyfin/`. Port 8096; Butler reaches it via `host.docker.internal:8096`. | Running |
+| **Jellyfin** | Media streaming — native `/Applications/Jellyfin.app`, 12.2 arm64 as of 2026-12-20 (uses VideoToolbox HW transcode; Docker container retired 2026-05-25). Upgrade = swap the app bundle from repo.jellyfin.org macOS arm64 dmg; backups in `/Volumes/HomeServer/Backups/jellyfin/`. Port 8096; Butler reaches it via `host.docker.internal:8096`. | Running |
 | **wire-pod** | Vector robot server (WirePod v1.2.13 macOS app, `/Applications/WirePod.app`) | Not running (since at least 2026-09-06; vector-llm is paused too) |
 
 ### Co-hosted Projects (shared Mac Mini)
