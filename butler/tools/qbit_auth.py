@@ -35,10 +35,21 @@ def add_succeeded(status: int, body: Any) -> bool:
 
     Before 5.3 the answer is ``200 "Ok."`` (``"Fails."`` on error). 5.3+ answers
     200 with JSON ``{"success_count", "pending_count", "failure_count", ...}``,
-    so a rejected torrent is still HTTP 200.
+    so a rejected torrent is still HTTP 200. For an http(s) .torrent URL, 5.3
+    answers ``202 Accepted`` and fetches it in the background: accepted, but it
+    can still fail later (see ``add_is_pending``).
     """
+    if status == 202:
+        return True
     if status != 200:
         return False
     if isinstance(body, dict):
         return (body.get("success_count") or 0) + (body.get("pending_count") or 0) > 0
     return str(body).strip() in ("Ok.", "")
+
+
+def add_is_pending(status: int, body: Any) -> bool:
+    """True if qBittorrent accepted the add but is still fetching the .torrent."""
+    if status == 202:
+        return True
+    return isinstance(body, dict) and not body.get("success_count") and bool(body.get("pending_count"))
