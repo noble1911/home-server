@@ -1,6 +1,6 @@
 services:
   qbittorrent:
-    image: lscr.io/linuxserver/qbittorrent:5.1.4
+    image: lscr.io/linuxserver/qbittorrent:5.3.1
     container_name: qbittorrent
     environment:
       - PUID=501
@@ -32,7 +32,7 @@ services:
     # was exhausted (#405), and left one ~18MB playwright profile in /tmp per
     # timed-out solve (54GB by 2026-09-06). 3.0.x fixes all three and bakes in
     # tini as PID 1. Bump deliberately; check release notes.
-    image: ghcr.io/thephaseless/byparr:3.0.4
+    image: ghcr.io/thephaseless/byparr:3.1.1
     container_name: flaresolverr
     labels:
       # Opt this container into autoheal: when the healthcheck below trips
@@ -82,7 +82,7 @@ services:
       start_period: 90s
 
   prowlarr:
-    image: lscr.io/linuxserver/prowlarr:2.3.0
+    image: lscr.io/linuxserver/prowlarr:3.1.0
     container_name: prowlarr
     depends_on:
       flaresolverr:
