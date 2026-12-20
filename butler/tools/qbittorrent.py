@@ -5,8 +5,9 @@ search, rename and import). This tool is for the download client itself:
 "what's downloading?", "how fast?", "pause that", and adding a magnet or
 .torrent link the user already has.
 
-Paths are the container's: qBittorrent sees the HomeServer drive as
-/downloads (Complete/Incomplete), /ebooks and /audiobooks.
+Paths are the container's: qBittorrent sees the whole HomeServer drive as
+/data (Downloads/Complete, Downloads/Incomplete, Books/eBooks, Books/Audiobooks),
+one mount shared with Radarr/Sonarr so their imports are hardlinks.
 
 Usage:
     tool = QBittorrentTool(url="http://qbittorrent:8081", username="admin", password="...")
@@ -45,11 +46,11 @@ _FILTERS = {"all", "downloading", "seeding", "completed", "paused", "active", "i
 # Categories a direct add may use, and where qBittorrent should put them.
 # Radarr/Sonarr use "movies"/"tv"; the books tool uses "ebooks"/"audiobooks".
 _CATEGORY_PATHS: dict[str, str] = {
-    "movies": "",           # default save path (/downloads/Complete)
+    "movies": "",           # default save path (/data/Downloads/Complete)
     "tv": "",
     "anime": "",
-    "ebooks": "/ebooks",
-    "audiobooks": "/audiobooks",
+    "ebooks": "/data/Books/eBooks",
+    "audiobooks": "/data/Books/Audiobooks",
     "other": "",
 }
 
@@ -311,7 +312,7 @@ class QBittorrentTool(Tool):
         status, body = await self._request("POST", "/api/v2/torrents/add", data=data)
         if not add_succeeded(status, body):
             return f"Error: qBittorrent refused the torrent (HTTP {status}: {str(body)[:120]})."
-        where = _CATEGORY_PATHS[category] or "/downloads/Complete"
+        where = _CATEGORY_PATHS[category] or "/data/Downloads/Complete"
         note = ""
         if add_is_pending(status, body):
             note = (" qBittorrent accepted the link and is fetching the .torrent in the background;"

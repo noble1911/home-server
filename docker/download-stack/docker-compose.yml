@@ -9,9 +9,7 @@ services:
       - WEBUI_PORT=8081
     volumes:
       - qbittorrent-config:/config
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Downloads:/downloads
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Books/Audiobooks:/audiobooks
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Books/eBooks:/ebooks
+      - ${DRIVE_PATH:-/Volumes/HomeServer}:/data   # whole drive: Downloads + Media + Books on one mount, so imports hardlink
     ports:
       - "8081:8081"
       - "50413:50413"

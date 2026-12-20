@@ -37,7 +37,7 @@ LOG = Path(os.environ.get("KIDS_MOVIES_LOG", Path.home() / "Library/Logs/kids-mo
 
 # Radarr root folder (container path) -> (kids root folder in Radarr, host source dir, host kids dir)
 ROOTS = {
-    "/movies": ("/kids-movies", "/Volumes/HomeServer/Media/Movies", "/Volumes/HomeServer/Media/Kids Movies"),
+    "/data/Media/Movies": ("/data/Media/Kids Movies", "/Volumes/HomeServer/Media/Movies", "/Volumes/HomeServer/Media/Kids Movies"),
     "/movies-hs2": ("/kids-movies-hs2", "/Volumes/HomeServer2/Media/Movies", "/Volumes/HomeServer2/Media/Kids Movies"),
 }
 KIDS_CERTS = {"G", "PG", "U", "TV-Y", "TV-Y7", "TV-G", "TV-PG"}

@@ -7,7 +7,7 @@ from .media_inbox import _radarr_file, _sonarr_file, _summarise
 
 def _sonarr_item(ok: bool = True, rej: list[str] | None = None) -> dict:
     return {
-        "path": "/downloads/Complete/Show.S01E01.mkv",
+        "path": "/data/Downloads/Complete/Show.S01E01.mkv",
         "relativePath": "Show.S01E01.mkv",
         "series": {"id": 7, "title": "Show"} if ok else None,
         "episodes": [{"id": 101}] if ok else [],
@@ -40,10 +40,10 @@ class TestCommandPayloads:
     def test_sonarr_file_shape(self):
         f = _sonarr_file(_sonarr_item())
         assert f["seriesId"] == 7 and f["episodeIds"] == [101]
-        assert f["path"].startswith("/downloads/Complete/")
+        assert f["path"].startswith("/data/Downloads/Complete/")
         assert f["releaseType"] == "unknown" and f["indexerFlags"] == 0
 
     def test_radarr_file_shape(self):
-        f = _radarr_file({"path": "/downloads/Complete/M.mkv", "movie": {"id": 3},
+        f = _radarr_file({"path": "/data/Downloads/Complete/M.mkv", "movie": {"id": 3},
                           "quality": {}, "languages": [], "releaseGroup": None})
         assert f["movieId"] == 3 and f["releaseGroup"] == "" and f["languages"] == []

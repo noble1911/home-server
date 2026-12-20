@@ -54,9 +54,9 @@ class TestAdd:
     async def test_adds_magnet_with_category_and_savepath(self, tool):
         tool._request.return_value = (200, "Ok.")
         out = await tool.execute(action="add", url="magnet:?xt=urn:btih:abc", category="ebooks")
-        assert "Added to qBittorrent" in out and "/ebooks" in out
+        assert "Added to qBittorrent" in out and "/data/Books/eBooks" in out
         data = tool._request.call_args.kwargs["data"]
-        assert data == {"urls": "magnet:?xt=urn:btih:abc", "category": "ebooks", "savepath": "/ebooks"}
+        assert data == {"urls": "magnet:?xt=urn:btih:abc", "category": "ebooks", "savepath": "/data/Books/eBooks"}
 
     @pytest.mark.asyncio
     async def test_movie_add_warns_about_import(self, tool):
