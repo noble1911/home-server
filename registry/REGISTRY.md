@@ -56,7 +56,7 @@ See `services.yaml` for the full machine-readable port map (the source of truth 
 | Hostname | → service |
 |---|---|
 | `butler.noblehaus.uk` | `butler-app:80` (PWA) |
-| `butler-api.noblehaus.uk` | `butler-api:8000` |
+| `butler-api.noblehaus.uk` | `butler-api:8000`. Kept for the ESP pet devices (pet-esp), which may call Butler from outside the LAN; the app itself goes through `butler.noblehaus.uk`. |
 | ~~`esp-gateway.noblehaus.uk`~~ | **Not routed:** the hostname has no DNS record (checked 2026-10-07). The gateway runs on the LAN at `:8770`; add this route in the dashboard if ESP devices need it from outside. |
 | `games.noblehaus.uk` | `games-gateway:80` — every game, under its own path (`docs/17-games.md`). **New games need no route of their own.** |
 | `jellyfin.noblehaus.uk` | Jellyfin (native app): `host.docker.internal:8096` |
@@ -66,11 +66,10 @@ See `services.yaml` for the full machine-readable port map (the source of truth 
 | `files.noblehaus.uk` | `nextcloud:80` |
 | `ha.noblehaus.uk` | `homeassistant:8123`. Needs HA's `http.trusted_proxies` (docs/11-smart-home.md) or every request gets 400 |
 | `trading.noblehaus.uk` | `host.docker.internal:3015`: native trading-bot (see Native services) |
-| `dontlie.noblehaus.uk` | `dont-lie-app:80` (legacy; the game is also at games.noblehaus.uk/dont-lie/) |
-| `gunpey.noblehaus.uk` | ⚠ `host.docker.internal:3001`: that's **dont-lie's** port, not gunpey's (:3003). Stale; fix or remove (gunpey lives at games.noblehaus.uk/gunpey/). |
-| ~~`lazylibrarian.noblehaus.uk`~~ | **To be removed** (2026-12-20): LazyLibrarian isn't used and its container isn't running. |
 
 Routes read from cloudflared's own log (`docker logs cloudflared \| grep "Updated to new configuration"`) on 2026-12-20.
+Removed 2026-12-20: `lazylibrarian` (unused), `gunpey` (pointed at dont-lie's port), `dontlie` (duplicate of games.noblehaus.uk/dont-lie/).
+cloudflared uses `--protocol http2`, not QUIC (see `docker/smart-home-stack/docker-compose.yml`).
 Radarr, Sonarr, Prowlarr, Bazarr, qBittorrent and Dispatcharr
 have **no** public hostname: they're home-network only, and the Services tab links them for admins
 at `http://<LAN_HOST>:<port>` (`LAN_HOST` in `butler/.env`).
