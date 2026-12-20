@@ -12,8 +12,9 @@ cd ~/home-server && ./scripts/19-host-maintenance.sh
 |---|---|---|
 | `uk.noblehaus.boot-recover` | at login (the Mac auto-logs-in after a reboot) | Waits up to 15 min for `/Volumes/HomeServer` and Docker, then starts containers that stopped between 15 min before boot and 30 min after it |
 | `uk.noblehaus.media-analysis-restart` | 04:00 daily | `killall -9` macOS's media-analysis daemons; launchd respawns them on demand |
+| `uk.noblehaus.kids-movies` | 05:00 daily | Moves kids' films from Movies into the Kids Movies library (see below) |
 
-Logs: `~/Library/Logs/boot-recover.log`, `~/Library/Logs/media-analysis-restart.log`.
+Logs: `~/Library/Logs/boot-recover.log`, `~/Library/Logs/media-analysis-restart.log`, `~/Library/Logs/kids-movies.log`.
 
 ## Why
 
@@ -39,10 +40,27 @@ The daemons also ignore SIGTERM, so the job uses SIGKILL (they're designed to be
 killed under memory pressure). `sandboxd` is a system daemon and isn't touched;
 a reboot clears it.
 
+**Kids Movies.** Jellyfin libraries are folder-based, so kids' films live in
+`Media/Kids Movies` on each drive (Radarr: `/kids-movies`, `/kids-movies-hs2`).
+`scripts/kids-movies.py` moves a film there when in Radarr it is tagged `kids`,
+or has genres Animation + Family and a G/PG/U rating. A `not-kids` tag
+overrides both, so tag a film in Radarr to force it either way. The folder is
+renamed on the Mac (instant, same drive) and Radarr is given the exact new path:
+inside Radarr's container the two folders are separate mounts, so Radarr would
+copy and delete instead. Films still downloading are skipped. Requests still
+land in Movies first (Butler's Radarr tool never picks a kids folder).
+
+```bash
+# list what would move (must run as host-agent's Python, which has Full Disk Access)
+launchctl submit -l kids-dry -o /tmp/kids.out -e /tmp/kids.out -- \
+  ~/home-server/docker/host-agent/.venv/bin/python3 ~/home-server/scripts/kids-movies.py --dry-run
+sleep 10; cat /tmp/kids.out; launchctl remove kids-dry
+```
+
 ## Remove
 
 ```bash
-for l in uk.noblehaus.boot-recover uk.noblehaus.media-analysis-restart; do
+for l in uk.noblehaus.boot-recover uk.noblehaus.media-analysis-restart uk.noblehaus.kids-movies; do
   launchctl bootout gui/$(id -u)/$l; rm ~/Library/LaunchAgents/$l.plist
 done
 ```

@@ -446,6 +446,14 @@ class TestRootFolderChoice:
         assert await tool._get_root_folder(is_anime=True) == "/anime-movies"
 
     @pytest.mark.asyncio
+    async def test_never_picks_kids_folder(self, tool):
+        tool._root_folders = [
+            {"id": 4, "path": "/kids-movies", "freeSpace": 5_700 * 10**9},
+            *self.FOLDERS,
+        ]
+        assert await tool._get_root_folder() == "/movies"
+
+    @pytest.mark.asyncio
     async def test_missing_free_space_falls_back_to_first(self, tool):
         tool._root_folders = [{"id": 1, "path": "/movies"}, {"id": 2, "path": "/movies-hs2"}]
         assert await tool._get_root_folder() == "/movies"

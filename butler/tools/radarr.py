@@ -377,7 +377,12 @@ class RadarrTool(Tool):
         # Default: the non-anime folder with the most free space. There's one
         # per drive (/tv on HomeServer, /tv-hs2 on HomeServer2), so new adds
         # follow the room rather than whichever folder was created first.
-        regular = [f for f in self._root_folders if "anime" not in f.get("path", "").lower()]
+        # Kids folders are excluded: scripts/kids-movies.py moves kids' films
+        # there after download, by tag or genre + rating.
+        regular = [
+            f for f in self._root_folders
+            if "anime" not in f.get("path", "").lower() and "kids" not in f.get("path", "").lower()
+        ]
         if regular:
             return max(regular, key=lambda f: f.get("freeSpace") or 0)["path"]
         return self._root_folders[0].get("path")
