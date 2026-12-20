@@ -13,8 +13,9 @@ cd ~/home-server && ./scripts/19-host-maintenance.sh
 | `uk.noblehaus.boot-recover` | at login (the Mac auto-logs-in after a reboot) | Waits up to 15 min for `/Volumes/HomeServer` and Docker, then starts containers that stopped between 15 min before boot and 30 min after it |
 | `uk.noblehaus.media-analysis-restart` | 04:00 daily | `killall -9` macOS's media-analysis daemons; launchd respawns them on demand |
 | `uk.noblehaus.kids-movies` | 05:00 daily | Moves kids' films from Movies into the Kids Movies library (see below) |
+| `uk.noblehaus.mam-dynamic-ip` | at login + 06:00 daily | Tells MyAnonamouse the server's current IP, so Prowlarr's mam_id survives ISP IP changes (see below) |
 
-Logs: `~/Library/Logs/boot-recover.log`, `~/Library/Logs/media-analysis-restart.log`, `~/Library/Logs/kids-movies.log`.
+Logs: `~/Library/Logs/boot-recover.log`, `~/Library/Logs/media-analysis-restart.log`, `~/Library/Logs/kids-movies.log`, `~/Library/Logs/mam-dynamic-ip.log`.
 
 ## Why
 
@@ -57,10 +58,20 @@ launchctl submit -l kids-dry -o /tmp/kids.out -e /tmp/kids.out -- \
 sleep 10; cat /tmp/kids.out; launchctl remove kids-dry
 ```
 
+**MyAnonamouse.** Prowlarr's MAM indexer logs in with a `mam_id` session
+cookie tied to the home connection. If the ISP changes our IP, MAM rejects it
+with "mam_id expired or invalid" and book searches quietly lose MAM (this went
+unnoticed from July to December 2026). `scripts/mam-dynamic-ip.py` reads the
+mam_id from Prowlarr, calls MAM's dynamic-seedbox endpoint, and saves a rotated
+mam_id back into Prowlarr. If the log shows it failing, the session itself is
+gone: at myanonamouse.net, Preferences -> Security, create a session with the
+**ASN** lock and **Allow session to set dynamic seedbox** ticked (the mam_id is
+shown only once), and paste it into Prowlarr -> Indexers -> MyAnonamouse.
+
 ## Remove
 
 ```bash
-for l in uk.noblehaus.boot-recover uk.noblehaus.media-analysis-restart uk.noblehaus.kids-movies; do
+for l in uk.noblehaus.boot-recover uk.noblehaus.media-analysis-restart uk.noblehaus.kids-movies uk.noblehaus.mam-dynamic-ip; do
   launchctl bootout gui/$(id -u)/$l; rm ~/Library/LaunchAgents/$l.plist
 done
 ```
