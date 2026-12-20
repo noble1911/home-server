@@ -39,7 +39,7 @@ launchctl list | grep homeserver.backup
 | Data | Method | Frequency | Backed Up? |
 |------|--------|-----------|------------|
 | PostgreSQL (Immich + Nextcloud) | `pg_dumpall` | Daily | Yes |
-| Jellyfin config + DB | Volume tarball | Daily | Yes |
+| Jellyfin (native app): config, plugins, users, library DB | `jellyfin-native-*.tar.gz` (SQLite online backup; skips cache/metadata) | Daily | Yes |
 | Radarr, Sonarr, Bazarr, Dispatcharr configs | Volume tarballs | Daily | Yes |
 | Audiobookshelf | Volume tarballs | Daily | Yes |
 | Prowlarr, qBittorrent configs | Volume tarballs | Daily | Yes |
@@ -63,7 +63,7 @@ launchctl list | grep homeserver.backup
 ├── databases/
 │   └── immich-db-2026-02-05.sql.gz
 ├── configs/
-│   ├── jellyfin-config-2026-02-05.tar.gz
+│   ├── jellyfin-native-2026-02-05.tar.gz
 │   ├── radarr-config-2026-02-05.tar.gz
 │   └── ... (13 volumes total)
 ├── weekly/
@@ -83,8 +83,13 @@ launchctl list | grep homeserver.backup
 ### Restore a Single Service
 
 ```bash
-# Restore Jellyfin config (stops container, restores, restarts)
-./scripts/restore.sh --service jellyfin-config --date 2026-02-05
+# Restore Radarr config (stops container, restores, restarts)
+./scripts/restore.sh --service radarr-config --date 2026-02-05
+
+# Jellyfin is a native app, so restore it by hand: quit Jellyfin.app, then
+#   tar xzf ~/ServerBackups/configs/jellyfin-native-2026-02-05.tar.gz -C /tmp/jf
+#   copy config/ plugins/ root/ data/ into ~/Library/Application Support/jellyfin/
+#   and /tmp/jf/jellyfin.db to .../jellyfin/data/jellyfin.db, then reopen the app
 
 # Restore PostgreSQL (Immich + Nextcloud databases)
 ./scripts/restore.sh --service immich-db --date 2026-02-05
@@ -99,7 +104,7 @@ launchctl list | grep homeserver.backup
 ### Restore from Weekly Backup
 
 ```bash
-./scripts/restore.sh --weekly --service jellyfin-config --date 2026-02-02
+./scripts/restore.sh --weekly --service radarr-config --date 2026-02-02
 ```
 
 ## Configuration
