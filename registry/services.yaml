@@ -95,6 +95,9 @@ services:
   - { name: tycoon-town, project: tycoon-town, container: tycoon-town, host_port: 3005 }  # Tycoon Town game + online server (Node, /ws) — games.noblehaus.uk/tycoon-town/
   - { name: froths-party, project: froths-party, container: froths-party, host_port: 3006 }  # Froths Party party games (Node + Socket.IO) — games.noblehaus.uk/froths/
 
+  # ── trading-bot (native, launchd uk.noblehaus.trading-bot; ~/trading-bot) ──
+  - { name: trading-bot, project: trading-bot, host_port: 3015, native: true }  # Trading Sim (Node/tsx + host claude CLI), binds 127.0.0.1 — public at trading.noblehaus.uk
+
   # ── vector-llm ───────────────────────────────────────────────────
   # vector-llm itself runs as a host Python process (no container). Its compose
   # provides ollama:

@@ -28,8 +28,9 @@ Cloudflare dashboard (domain `noblehaus.uk`) — mirror them here so they're dis
 
 | Service | Host port | Notes |
 |---|---|---|
-| **Jellyfin** | `8096` | `/Applications/Jellyfin.app` (10.11.11 arm64, upgraded 2026-09-06; rollback copy + data backup in `/Volumes/HomeServer/Backups/jellyfin/`) — runs natively (uses Apple VideoToolbox for HW transcode, which the Linux container can't). Reach from containers via `host.docker.internal:8096`. Container retired 2026-05-25. |
+| **Jellyfin** | `8096` | `/Applications/Jellyfin.app` (12.2 arm64 as of 2026-12-20; rollback copy + data backup in `/Volumes/HomeServer/Backups/jellyfin/`) — runs natively (uses Apple VideoToolbox for HW transcode, which the Linux container can't). Reach from containers via `host.docker.internal:8096`. Container retired 2026-05-25. |
 | **host-agent** | `7101` | `docker/host-agent/app.py` via launchd `uk.noblehaus.host-agent` — bare-metal CPU/RAM/swap, native apps + `docker stats`, all three drives, allow-listed move jobs for the media inbox. butler-api calls `host.docker.internal:7101` with `X-Agent-Token` (`HOST_AGENT_TOKEN` in `butler/.env`). Install: `scripts/16-host-agent.sh`. |
+| **trading-bot** | `3015` (127.0.0.1 only) | "Trading Sim" in `~/trading-bot` (not a git repo on the server; deployed from the laptop with `scripts/deploy.sh`). Node/tsx server under launchd `uk.noblehaus.trading-bot` (RunAtLoad+KeepAlive). Replays FTSE 100 history and lets headless Claude Code (host `claude` CLI, `--safe-mode`) manage a pot, so it runs natively for the keychain login. **Public** at `trading.noblehaus.uk` (cloudflared → `host.docker.internal:3015`), password-protected (`TRADING_PASSWORD` in `~/trading-bot/.env`). Data `~/trading-bot/data/trading.db`, daily snapshots in `~/ServerBackups/trading-bot` (last 14). Logs `/tmp/trading-bot.{log,err}`. |
 | **wire-pod** | — | WirePod macOS app (Anki Vector auth/server), supporting vector-llm. **Not running as of 2026-09-06** (only its mDNS helper launchd job is up). |
 
 ## Shared services (the contracts every project should reuse, not duplicate)
@@ -58,14 +59,19 @@ See `services.yaml` for the full machine-readable port map (the source of truth 
 | `butler-api.noblehaus.uk` | `butler-api:8000` |
 | ~~`esp-gateway.noblehaus.uk`~~ | **Not routed:** the hostname has no DNS record (checked 2026-10-07). The gateway runs on the LAN at `:8770`; add this route in the dashboard if ESP devices need it from outside. |
 | `games.noblehaus.uk` | `games-gateway:80` — every game, under its own path (`docs/17-games.md`). **New games need no route of their own.** |
-| `jellyfin.noblehaus.uk` | Jellyfin (native app, `:8096`) |
+| `jellyfin.noblehaus.uk` | Jellyfin (native app): `host.docker.internal:8096` |
 | `requests.noblehaus.uk` | `seerr:5055` |
-| `books.noblehaus.uk` | `audiobookshelf:13378` |
+| `books.noblehaus.uk` | `audiobookshelf:80` |
 | `photos.noblehaus.uk` | `immich-server:2283` |
 | `files.noblehaus.uk` | `nextcloud:80` |
 | `ha.noblehaus.uk` | `homeassistant:8123`. Needs HA's `http.trusted_proxies` (docs/11-smart-home.md) or every request gets 400 |
+| `trading.noblehaus.uk` | `host.docker.internal:3015`: native trading-bot (see Native services) |
+| `dontlie.noblehaus.uk` | `dont-lie-app:80` (legacy; the game is also at games.noblehaus.uk/dont-lie/) |
+| `gunpey.noblehaus.uk` | ⚠ `host.docker.internal:3001`: that's **dont-lie's** port, not gunpey's (:3003). Stale; fix or remove (gunpey lives at games.noblehaus.uk/gunpey/). |
+| ~~`lazylibrarian.noblehaus.uk`~~ | **To be removed** (2026-12-20): LazyLibrarian isn't used and its container isn't running. |
 
-Checked from outside on 2026-10-30. Radarr, Sonarr, Prowlarr, Bazarr, qBittorrent and Dispatcharr
+Routes read from cloudflared's own log (`docker logs cloudflared \| grep "Updated to new configuration"`) on 2026-12-20.
+Radarr, Sonarr, Prowlarr, Bazarr, qBittorrent and Dispatcharr
 have **no** public hostname: they're home-network only, and the Services tab links them for admins
 at `http://<LAN_HOST>:<port>` (`LAN_HOST` in `butler/.env`).
 
