@@ -15,6 +15,8 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from tools.qbit_auth import login_succeeded, session_cookie
+
 from ..config import settings
 from ..deps import get_current_user
 
@@ -24,11 +26,11 @@ router = APIRouter()
 
 # ── qBittorrent session management ───────────────────────────────────
 
-_qbt_sid: str | None = None
+_qbt_sid: dict[str, str] | None = None  # session cookie, {name: value}
 
 
-async def _qbt_login() -> str:
-    """Authenticate with qBittorrent and return SID cookie."""
+async def _qbt_login() -> dict[str, str]:
+    """Authenticate with qBittorrent and return its session cookie."""
     global _qbt_sid
 
     url = settings.qbittorrent_url
@@ -45,13 +47,13 @@ async def _qbt_login() -> str:
             timeout=10,
         )
 
-    if resp.status_code != 200 or resp.text.strip() != "Ok.":
+    if not login_succeeded(resp.status_code, resp.text):
         _qbt_sid = None
         raise HTTPException(502, "Failed to authenticate with qBittorrent")
 
-    sid = resp.cookies.get("SID")
+    sid = session_cookie(resp.cookies)
     if not sid:
-        raise HTTPException(502, "No SID cookie in qBittorrent login response")
+        raise HTTPException(502, "No session cookie in qBittorrent login response")
 
     _qbt_sid = sid
     return sid
@@ -70,7 +72,7 @@ async def _qbt_request(
     if _qbt_sid is None:
         await _qbt_login()
 
-    async with httpx.AsyncClient(cookies={"SID": _qbt_sid}) as client:  # type: ignore[arg-type]
+    async with httpx.AsyncClient(cookies=_qbt_sid) as client:  # type: ignore[arg-type]
         resp = await client.request(method, f"{url}{path}", timeout=10, **kwargs)
 
     if resp.status_code == 403 and retry:

@@ -21,6 +21,7 @@ from typing import Any
 import aiohttp
 
 from .base import Tool
+from .qbit_auth import add_succeeded, login_succeeded, session_cookie
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +94,7 @@ class QBittorrentTool(Tool):
         self.password = password
         self.timeout = aiohttp.ClientTimeout(total=timeout)
         self._session: aiohttp.ClientSession | None = None
-        self._sid: str | None = None
+        self._sid: dict[str, str] | None = None  # session cookie, {name: value}
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -206,10 +207,10 @@ class QBittorrentTool(Tool):
             f"{self.url}/api/v2/auth/login",
             data={"username": self.username, "password": self.password},
         ) as resp:
-            if resp.status != 200 or (await resp.text()).strip() != "Ok.":
+            if not login_succeeded(resp.status, await resp.text()):
                 self._sid = None
                 return False
-            self._sid = resp.cookies.get("SID").value if resp.cookies.get("SID") else None
+            self._sid = session_cookie(resp.cookies)
             return self._sid is not None
 
     async def _request(self, method: str, path: str, *, retry: bool = True, **kwargs: Any) -> tuple[int, Any]:
@@ -218,7 +219,7 @@ class QBittorrentTool(Tool):
             return 401, "Error: qBittorrent login failed (check QBITTORRENT_USERNAME/PASSWORD)."
         session = await self._get_session()
         async with session.request(
-            method, f"{self.url}{path}", cookies={"SID": self._sid or ""}, **kwargs,
+            method, f"{self.url}{path}", cookies=self._sid or {}, **kwargs,
         ) as resp:
             if resp.status == 403 and retry:
                 self._sid = None
@@ -308,7 +309,7 @@ class QBittorrentTool(Tool):
         if _CATEGORY_PATHS[category]:
             data["savepath"] = _CATEGORY_PATHS[category]
         status, body = await self._request("POST", "/api/v2/torrents/add", data=data)
-        if status != 200 or (isinstance(body, str) and body.strip() not in ("Ok.", "")):
+        if not add_succeeded(status, body):
             return f"Error: qBittorrent refused the torrent (HTTP {status}: {str(body)[:120]})."
         where = _CATEGORY_PATHS[category] or "/downloads/Complete"
         note = ""
