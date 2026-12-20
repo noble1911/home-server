@@ -2,6 +2,7 @@
 # 19-host-maintenance.sh — install the Mac's maintenance launchd jobs:
 #   uk.noblehaus.boot-recover            at login: wait for the drive, start containers that failed
 #   uk.noblehaus.media-analysis-restart  04:00 daily: restart macOS's leaking media-analysis daemons
+#   uk.noblehaus.kids-movies             05:00 daily: move kids' films into the Kids Movies library
 # See docs/19-host-maintenance.md. Idempotent: re-run to update.
 
 set -euo pipefail
@@ -14,8 +15,8 @@ echo -e "${BLUE}==>${NC} Host maintenance jobs"
 mkdir -p "$AGENTS"
 chmod +x "${SCRIPT_DIR}/boot-recover.sh" "${SCRIPT_DIR}/restart-media-analysis.sh"
 
-install_agent() {  # label, script, schedule-xml
-    local label="$1" script="$2" schedule="$3" plist="$AGENTS/$1.plist"
+install_agent() {  # label, program, script, schedule-xml
+    local label="$1" program="$2" script="$3" schedule="$4" plist="$AGENTS/$1.plist"
     cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -25,7 +26,7 @@ install_agent() {  # label, script, schedule-xml
     <string>${label}</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/bash</string>
+        <string>${program}</string>
         <string>${script}</string>
     </array>
 ${schedule}
@@ -46,11 +47,11 @@ PLIST
     echo -e "  ${GREEN}✓${NC} ${label}"
 }
 
-install_agent uk.noblehaus.boot-recover "${SCRIPT_DIR}/boot-recover.sh" \
+install_agent uk.noblehaus.boot-recover /bin/bash "${SCRIPT_DIR}/boot-recover.sh" \
 "    <key>RunAtLoad</key>
     <true/>"
 
-install_agent uk.noblehaus.media-analysis-restart "${SCRIPT_DIR}/restart-media-analysis.sh" \
+install_agent uk.noblehaus.media-analysis-restart /bin/bash "${SCRIPT_DIR}/restart-media-analysis.sh" \
 "    <key>StartCalendarInterval</key>
     <dict>
         <key>Hour</key>
@@ -59,4 +60,20 @@ install_agent uk.noblehaus.media-analysis-restart "${SCRIPT_DIR}/restart-media-a
         <integer>0</integer>
     </dict>"
 
-echo -e "${GREEN}✓${NC} Logs: ~/Library/Logs/boot-recover.log, ~/Library/Logs/media-analysis-restart.log"
+# Runs with host-agent's Python, which has Full Disk Access (macOS grants it per
+# executable, so it must be the job's own program, not called from bash).
+HOST_PY="${SCRIPT_DIR}/../docker/host-agent/.venv/bin/python3"
+if [[ -x "$HOST_PY" ]]; then
+    install_agent uk.noblehaus.kids-movies "$(cd "$(dirname "$HOST_PY")" && pwd)/python3" "${SCRIPT_DIR}/kids-movies.py" \
+"    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>5</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>"
+else
+    echo "  ! host-agent venv not found; run scripts/16-host-agent.sh first, then re-run this for kids-movies"
+fi
+
+echo -e "${GREEN}✓${NC} Logs: ~/Library/Logs/boot-recover.log, ~/Library/Logs/media-analysis-restart.log, ~/Library/Logs/kids-movies.log"
