@@ -11,6 +11,8 @@ import asyncio
 import json
 import logging
 import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import aclosing
 from datetime import datetime, timezone
 
 import aiohttp
@@ -41,6 +43,76 @@ def _prepare_image_context(req: ChatRequest) -> tuple[dict | None, str, dict]:
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# SSE comment sent while the stream is otherwise idle (slow tools). Cloudflare
+# drops requests that send nothing for ~100 s; clients ignore ":" lines.
+KEEPALIVE_SECONDS = 15.0
+_END = object()
+
+# Strong references to detached tasks — asyncio only keeps weak ones, so an
+# unreferenced task can be garbage-collected mid-flight.
+_background_tasks: set[asyncio.Task] = set()
+
+
+def spawn_background(coro) -> asyncio.Task:
+    """Run ``coro`` as a task that outlives the request that started it."""
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return task
+
+
+async def _produce_events(
+    events: AsyncIterator[dict],
+    queue: asyncio.Queue,
+    save_reply: Callable[[str], Awaitable[None]],
+    *,
+    user_id: str,
+) -> None:
+    """Drain the LLM/tool event stream into ``queue``, then save the reply.
+
+    Runs as a detached task, so it completes (and saves) even when nobody is
+    reading the queue any more.
+    """
+    parts: list[str] = []
+    try:
+        async for event in events:
+            if event.get("type") == "text_delta":
+                parts.append(event["delta"])
+            queue.put_nowait(event)
+    except Exception:
+        logger.exception("Chat generation failed for user=%s", user_id)
+        apology = "Sorry, something went wrong while working on that. Please try again."
+        if parts:
+            apology = "\n\n" + apology
+        parts.append(apology)
+        queue.put_nowait({"type": "text_delta", "delta": apology})
+    finally:
+        try:
+            await save_reply("".join(parts))
+        finally:
+            queue.put_nowait(_END)
+
+
+async def _sse_from_queue(queue: asyncio.Queue) -> AsyncIterator[str]:
+    """Yield SSE ``data:`` lines from ``queue``, with keepalive comments when idle."""
+    getter: asyncio.Task | None = None
+    try:
+        while True:
+            if getter is None:
+                getter = asyncio.ensure_future(queue.get())
+            done, _ = await asyncio.wait({getter}, timeout=KEEPALIVE_SECONDS)
+            if not done:
+                yield ": keepalive\n\n"
+                continue
+            item = getter.result()
+            getter = None
+            if item is _END:
+                return
+            yield f"data: {json.dumps(item)}\n\n"
+    finally:
+        if getter is not None:
+            getter.cancel()
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -99,7 +171,7 @@ async def text_chat(
     )
 
     # Auto-learn: extract facts in the background (fire-and-forget)
-    asyncio.create_task(
+    spawn_background(
         extract_and_store_facts(
             pool, user_id, req.message, response_text, get_embedding_service()
         )
@@ -174,6 +246,11 @@ async def stream_text_chat(
         data: {"type":"text_delta","delta":"It's sunny."}
         data: {"type":"done","message_id":"<uuid>"}
         data: [DONE]
+
+    While idle (e.g. a slow tool), ``: keepalive`` comment lines are sent
+    every ``KEEPALIVE_SECONDS``. Generation runs as a detached task, so a
+    client disconnect does not lose the reply: it is still saved to
+    ``butler.conversation_history`` when it finishes.
     """
     ctx = await load_user_context(
         pool, user_id,
@@ -196,11 +273,38 @@ async def stream_text_chat(
     )
 
     message_id = str(uuid.uuid4())
-    full_response_parts: list[str] = []
+    queue: asyncio.Queue = asyncio.Queue()
 
-    async def generate():
+    async def save_reply(full_text: str) -> None:
+        if not full_text:
+            return
         try:
-            async for event in stream_chat_with_events(
+            await pool.pool.execute(
+                """
+                INSERT INTO butler.conversation_history
+                    (user_id, channel, role, content, metadata)
+                VALUES ($1, 'pwa', 'assistant', $2, $3::jsonb)
+                """,
+                user_id,
+                full_text,
+                {"message_id": message_id},
+            )
+        except Exception:
+            logger.exception("Failed to save assistant response for user=%s", user_id)
+            return
+        # Auto-learn: extract facts in the background
+        spawn_background(
+            extract_and_store_facts(
+                pool, user_id, req.message, full_text, get_embedding_service(),
+            )
+        )
+
+    # Generation runs detached from the HTTP response: if the client goes
+    # away (app left the chat screen, tunnel dropped) the reply still
+    # finishes and lands in conversation_history for the app to pick up.
+    spawn_background(
+        _produce_events(
+            stream_chat_with_events(
                 system_prompt=ctx.system_prompt,
                 user_message=req.message,
                 tools=all_tools,
@@ -209,39 +313,19 @@ async def stream_text_chat(
                 db_pool=pool,
                 user_id=user_id,
                 channel="pwa",
-            ):
-                if event.get("type") == "text_delta":
-                    full_response_parts.append(event["delta"])
-                yield f"data: {json.dumps(event)}\n\n"
+            ),
+            queue,
+            save_reply,
+            user_id=user_id,
+        )
+    )
 
-            yield f"data: {json.dumps({'type': 'done', 'message_id': message_id})}\n\n"
-            yield "data: [DONE]\n\n"
-        finally:
-            full_text = "".join(full_response_parts)
-            if full_text:
-                try:
-                    await pool.pool.execute(
-                        """
-                        INSERT INTO butler.conversation_history
-                            (user_id, channel, role, content, metadata)
-                        VALUES ($1, 'pwa', 'assistant', $2, $3::jsonb)
-                        """,
-                        user_id,
-                        full_text,
-                        {"message_id": message_id},
-                    )
-                    # Auto-learn: extract facts in the background
-                    asyncio.create_task(
-                        extract_and_store_facts(
-                            pool, user_id, req.message, full_text,
-                            get_embedding_service(),
-                        )
-                    )
-                except Exception:
-                    logger.exception(
-                        "Failed to save assistant response for user=%s",
-                        user_id,
-                    )
+    async def generate():
+        async with aclosing(_sse_from_queue(queue)) as chunks:
+            async for chunk in chunks:
+                yield chunk
+        yield f"data: {json.dumps({'type': 'done', 'message_id': message_id})}\n\n"
+        yield "data: [DONE]\n\n"
 
     return StreamingResponse(generate(), media_type="text/event-stream")
 
