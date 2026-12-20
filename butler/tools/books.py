@@ -1,6 +1,7 @@
 """Book search and download tool for Butler.
 
-Searches for books via Open Library, finds torrents via Prowlarr,
+Searches for books via Open Library (falling back to Google Books when Open
+Library is unreachable), finds torrents via Prowlarr,
 and sends them to qBittorrent for download — bypassing the unreliable
 Readarr/Bookshelf metadata chain entirely.
 
@@ -20,6 +21,7 @@ Usage:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -30,7 +32,13 @@ from .base import Tool
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_TIMEOUT = 45   # Prowlarr fans out to several indexers; 15 s timed out constantly
+# Prowlarr fans out to every indexer and answers in ~40 s; 45 s was borderline.
+DEFAULT_TIMEOUT = 90
+# Metadata lookups should be quick; fail fast so the fallback gets a turn.
+METADATA_TIMEOUT = 15
+
+OPEN_LIBRARY_URL = "https://openlibrary.org/search.json"
+GOOGLE_BOOKS_URL = "https://www.googleapis.com/books/v1/volumes"
 
 # Words to strip from query on fallback retry (format-specific noise)
 _FORMAT_NOISE = re.compile(
@@ -172,34 +180,94 @@ class BookTool(Tool):
         except Exception as e:
             return f"Error: {e}"
 
+    async def _get_json(
+        self,
+        url: str,
+        params: dict[str, Any],
+        *,
+        headers: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> tuple[int, Any]:
+        """GET ``url`` and return ``(status, json_or_None)``."""
+        session = await self._get_session()
+        kwargs: dict[str, Any] = {"params": params}
+        if headers:
+            kwargs["headers"] = headers
+        if timeout is not None:
+            kwargs["timeout"] = aiohttp.ClientTimeout(total=timeout)
+        async with session.get(url, **kwargs) as resp:
+            if resp.status != 200:
+                return resp.status, None
+            return resp.status, await resp.json(content_type=None)
+
     # ------------------------------------------------------------------
-    # Search via Open Library
+    # Search via Open Library (Google Books fallback)
     # ------------------------------------------------------------------
 
-    async def _search(self, query: str) -> str:
-        """Search Open Library for books."""
-        session = await self._get_session()
-        url = "https://openlibrary.org/search.json"
+    async def _search_open_library(self, query: str) -> list[tuple[str, str, Any]] | None:
+        """Return ``[(title, authors, year)]``, or None if Open Library is unavailable."""
         params = {
             "q": query,
             "fields": "key,title,author_name,first_publish_year,isbn,edition_count",
             "limit": 5,
         }
+        try:
+            status, data = await self._get_json(
+                OPEN_LIBRARY_URL, params, timeout=METADATA_TIMEOUT,
+            )
+        except (aiohttp.ClientError, TimeoutError) as e:
+            logger.warning("Open Library unavailable (%s); falling back to Google Books", e)
+            return None
+        if status != 200 or not isinstance(data, dict):
+            logger.warning("Open Library returned HTTP %s; falling back to Google Books", status)
+            return None
+        return [
+            (
+                doc.get("title", "Unknown"),
+                ", ".join(doc.get("author_name") or ["Unknown"]),
+                doc.get("first_publish_year", ""),
+            )
+            for doc in data.get("docs", [])
+        ]
 
-        async with session.get(url, params=params) as resp:
-            if resp.status != 200:
-                return f"Error: Open Library returned HTTP {resp.status}"
-            data = await resp.json()
+    async def _search_google_books(self, query: str) -> list[tuple[str, str, Any]] | None:
+        """Return ``[(title, authors, year)]``, or None if Google Books is unavailable."""
+        try:
+            status, data = await self._get_json(
+                GOOGLE_BOOKS_URL, {"q": query, "maxResults": 5}, timeout=METADATA_TIMEOUT,
+            )
+        except (aiohttp.ClientError, TimeoutError) as e:
+            logger.warning("Google Books unavailable: %s", e)
+            return None
+        if status != 200 or not isinstance(data, dict):
+            logger.warning("Google Books returned HTTP %s", status)
+            return None
+        books = []
+        for item in data.get("items") or []:
+            info = item.get("volumeInfo") or {}
+            title = info.get("title", "Unknown")
+            if info.get("subtitle"):
+                title = f"{title}: {info['subtitle']}"
+            books.append((
+                title,
+                ", ".join(info.get("authors") or ["Unknown"]),
+                (info.get("publishedDate") or "")[:4],
+            ))
+        return books
 
-        docs = data.get("docs", [])
-        if not docs:
+    async def _search(self, query: str) -> str:
+        """Search Open Library for books, falling back to Google Books."""
+        books = await self._search_open_library(query)
+        if books is None:
+            books = await self._search_google_books(query)
+        if books is None:
+            return "Error: Book search is unavailable (Open Library and Google Books both failed)."
+
+        if not books:
             return f"No books found for '{query}'."
 
-        lines = [f"Found {len(docs)} result(s) for '{query}':\n"]
-        for i, doc in enumerate(docs, 1):
-            title = doc.get("title", "Unknown")
-            authors = ", ".join(doc.get("author_name", ["Unknown"]))
-            year = doc.get("first_publish_year", "")
+        lines = [f"Found {len(books)} result(s) for '{query}':\n"]
+        for i, (title, authors, year) in enumerate(books, 1):
             year_str = f" ({year})" if year else ""
             lines.append(f"{i}. {title} by {authors}{year_str}")
 
@@ -223,7 +291,6 @@ class BookTool(Tool):
         # 1. Search Prowlarr (unfiltered — public trackers don't use Newznab
         #    categories). Try the bare title first, then with a format word,
         #    and pool the results so format scoring sees everything.
-        session = await self._get_session()
         search_url = f"{self.prowlarr_url}/api/v1/search"
         headers = {"X-Api-Key": self.prowlarr_api_key}
         base = re.sub(r"\s{2,}", " ", _FORMAT_NOISE.sub("", query)).strip() or query
@@ -234,19 +301,25 @@ class BookTool(Tool):
         if query.lower() != base.lower():
             queries.insert(0, query)
 
+        # Each Prowlarr search takes ~40 s (it fans out to every indexer), so
+        # run the variants concurrently rather than back to back.
+        responses = await asyncio.gather(*(
+            self._get_json(search_url, {"query": q, "limit": 25}, headers=headers)
+            for q in queries
+        ))
+
         results: list[dict] = []
         seen: set[str] = set()
-        for q in queries:
-            async with session.get(search_url, params={"query": q, "limit": 25}, headers=headers) as resp:
-                if resp.status == 401:
-                    return "Error: Invalid Prowlarr API key."
-                if resp.status != 200:
-                    return f"Error: Prowlarr returned HTTP {resp.status}"
-                for r in await resp.json():
-                    key = r.get("guid") or r.get("downloadUrl") or r.get("title")
-                    if key and key not in seen:
-                        seen.add(key)
-                        results.append(r)
+        for status, data in responses:
+            if status == 401:
+                return "Error: Invalid Prowlarr API key."
+            if status != 200:
+                return f"Error: Prowlarr returned HTTP {status}"
+            for r in data or []:
+                key = r.get("guid") or r.get("downloadUrl") or r.get("title")
+                if key and key not in seen:
+                    seen.add(key)
+                    results.append(r)
 
         if not results:
             return f"No torrents found for '{query}'. Try a different search term."

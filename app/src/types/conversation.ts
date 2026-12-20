@@ -12,6 +12,12 @@ export interface Message {
   imageDataUrl?: string
   /** 'claude_code' when message was produced via Claude Code mode; undefined for normal Butler */
   source?: string
+  /**
+   * The chat screen was left while this reply was still streaming. The
+   * server keeps generating and saves it to history; Home polls history
+   * until it lands.
+   */
+  pending?: boolean
 }
 
 export interface Conversation {

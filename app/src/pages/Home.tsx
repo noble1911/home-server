@@ -5,12 +5,32 @@ import { useLiveKitVoice } from '../hooks/useLiveKitVoice'
 import { useInstallPrompt } from '../hooks/useInstallPrompt'
 import { getChatHistory, clearChatHistory } from '../services/api'
 import ConfirmDialog from '../components/ConfirmDialog'
+import type { HistoryMessage } from '../services/api'
 import type { Message } from '../types/conversation'
 import Waveform from '../components/voice/Waveform'
 import TranscriptBubble from '../components/voice/TranscriptBubble'
 import ChatInput from '../components/chat/ChatInput'
 import ApprovalCards from '../components/chat/ApprovalCards'
 import { useApprovalStore } from '../stores/approvalStore'
+
+// API returns newest-first; reverse for chronological display
+function toChronological(history: HistoryMessage[]): Message[] {
+  return history
+    .map((m) => ({
+      id: m.id,
+      role: m.role as Message['role'],
+      content: m.content,
+      type: m.type as Message['type'],
+      timestamp: m.timestamp,
+      source: m.source ?? undefined,
+    }))
+    .reverse()
+}
+
+// How long to wait for a reply that kept generating after the chat screen
+// was left (slow tools such as book downloads can take several minutes).
+const PENDING_POLL_MS = 5000
+const PENDING_GIVE_UP_MS = 10 * 60 * 1000
 
 export default function Home() {
   const { profile } = useUserStore()
@@ -66,18 +86,7 @@ export default function Home() {
       setLoadingHistory(true)
       try {
         const data = await getChatHistory()
-        // API returns newest-first; reverse for chronological display
-        const chronological: Message[] = data.messages
-          .map((m) => ({
-            id: m.id,
-            role: m.role as Message['role'],
-            content: m.content,
-            type: m.type as Message['type'],
-            timestamp: m.timestamp,
-            source: m.source ?? undefined,
-          }))
-          .reverse()
-        setMessages(chronological)
+        setMessages(toChronological(data.messages))
         setHasMoreHistory(data.hasMore)
       } catch {
         // History loading is non-critical; app still works without it
@@ -89,6 +98,57 @@ export default function Home() {
 
     loadHistory()
   }, [historyLoaded, setMessages, setLoadingHistory, setHasMoreHistory, setHistoryLoaded])
+
+  // A reply was still streaming when the chat screen was left. The server
+  // finishes it regardless and saves it, so poll history until the newest
+  // message is Butler's answer, then swap in the saved conversation.
+  const hasPendingReply = messages.some((m) => m.pending)
+  useEffect(() => {
+    if (!hasPendingReply) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const startedAt = Date.now()
+
+    async function poll() {
+      try {
+        const data = await getChatHistory()
+        if (cancelled) return
+        // The question this reply answers: the last user message before it.
+        const local = useConversationStore.getState().messages
+        const pendingIdx = local.findIndex((m) => m.pending)
+        const asked = local.slice(0, pendingIdx).reverse().find((m) => m.role === 'user')?.content ?? ''
+        const lastAsked = data.messages.find((m) => m.role === 'user')?.content ?? ''
+        if (data.messages[0]?.role === 'assistant' && lastAsked.endsWith(asked)) {
+          setMessages(toChronological(data.messages))
+          setHasMoreHistory(data.hasMore)
+          return
+        }
+      } catch {
+        // Transient — try again on the next tick
+      }
+      if (cancelled) return
+      if (Date.now() - startedAt > PENDING_GIVE_UP_MS) {
+        const { messages: current, updateMessage } = useConversationStore.getState()
+        for (const m of current) {
+          if (m.pending) {
+            updateMessage(m.id, {
+              pending: false,
+              toolStatus: undefined,
+              content: m.content || 'Still no reply. It will show up here once Butler finishes.',
+            })
+          }
+        }
+        return
+      }
+      timer = setTimeout(poll, PENDING_POLL_MS)
+    }
+
+    poll()
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [hasPendingReply, setMessages, setHasMoreHistory])
 
   // Auto-scroll to bottom when messages change (including streaming updates)
   useEffect(() => {
@@ -108,17 +168,7 @@ export default function Home() {
     setLoadingHistory(true)
     try {
       const data = await getChatHistory(oldestTimestamp)
-      const older: Message[] = data.messages
-        .map((m) => ({
-          id: m.id,
-          role: m.role as Message['role'],
-          content: m.content,
-          type: m.type as Message['type'],
-          timestamp: m.timestamp,
-          source: m.source ?? undefined,
-        }))
-        .reverse()
-      prependMessages(older)
+      prependMessages(toChronological(data.messages))
       setHasMoreHistory(data.hasMore)
 
       // Preserve scroll position after prepend
