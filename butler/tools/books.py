@@ -479,7 +479,9 @@ class BookTool(Tool):
         candidates = [r for r in results if _format_score(r, fmt) >= 0][:MAX_ADD_ATTEMPTS]
 
         category = "audiobooks" if fmt == "audiobook" else "ebooks"
-        savepath = f"/{category}"
+        # qBittorrent sees the HomeServer drive as /data (one mount, so Radarr/
+        # Sonarr imports can hardlink); books go straight into the library.
+        savepath = "/data/Books/Audiobooks" if category == "audiobooks" else "/data/Books/eBooks"
 
         # 3. Add the best candidate; if its link is dead or qBittorrent refuses
         #    it, fall through to the next one.

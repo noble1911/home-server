@@ -13,9 +13,10 @@ cd ~/home-server && ./scripts/19-host-maintenance.sh
 | `uk.noblehaus.boot-recover` | at login (the Mac auto-logs-in after a reboot) | Waits up to 15 min for `/Volumes/HomeServer` and Docker, then starts containers that stopped between 15 min before boot and 30 min after it |
 | `uk.noblehaus.media-analysis-restart` | 04:00 daily | `killall -9` macOS's media-analysis daemons; launchd respawns them on demand |
 | `uk.noblehaus.kids-movies` | 05:00 daily | Moves kids' films from Movies into the Kids Movies library (see below) |
+| `uk.noblehaus.docker-watchdog` | every 2 min | Restarts OrbStack if Docker stops answering for ~6 min (see below) |
 | `uk.noblehaus.mam-dynamic-ip` | at login + 06:00 daily | Tells MyAnonamouse the server's current IP, so Prowlarr's mam_id survives ISP IP changes (see below) |
 
-Logs: `~/Library/Logs/boot-recover.log`, `~/Library/Logs/media-analysis-restart.log`, `~/Library/Logs/kids-movies.log`, `~/Library/Logs/mam-dynamic-ip.log`.
+Logs: `~/Library/Logs/boot-recover.log`, `~/Library/Logs/media-analysis-restart.log`, `~/Library/Logs/kids-movies.log`, `~/Library/Logs/mam-dynamic-ip.log`, `~/Library/Logs/docker-watchdog/`.
 
 ## Why
 
@@ -42,7 +43,7 @@ killed under memory pressure). `sandboxd` is a system daemon and isn't touched;
 a reboot clears it.
 
 **Kids Movies.** Jellyfin libraries are folder-based, so kids' films live in
-`Media/Kids Movies` on each drive (Radarr: `/kids-movies`, `/kids-movies-hs2`).
+`Media/Kids Movies` on each drive (Radarr: `/data/Media/Kids Movies`, `/kids-movies-hs2`).
 `scripts/kids-movies.py` moves a film there when in Radarr it is tagged `kids`,
 or has genres Animation + Family and a G/PG/U rating. A `not-kids` tag
 overrides both, so tag a film in Radarr to force it either way. The folder is
@@ -58,6 +59,16 @@ launchctl submit -l kids-dry -o /tmp/kids.out -e /tmp/kids.out -- \
 sleep 10; cat /tmp/kids.out; launchctl remove kids-dry
 ```
 
+**Docker watchdog.** OrbStack's VM has frozen twice (2026-12-01, 2026-12-20):
+containers stay "running" but nothing answers, so every service (the Cloudflare
+tunnel included) is down until someone restarts OrbStack. Both times it coincided
+with heavy load through OrbStack: thousands of torrent peer connections, and
+Radarr copying tens of GB between bind mounts (fixed since by the single `/data`
+mount, so imports hardlink). `scripts/docker-watchdog.py` checks `docker info`
+every 2 minutes; after 3 failures in a row it saves OrbStack's logs to
+`~/Library/Logs/docker-watchdog/<time>/` and restarts OrbStack, at most once
+every 30 minutes. `watchdog.log` there records every failure and restart.
+
 **MyAnonamouse.** Prowlarr's MAM indexer logs in with a `mam_id` session
 cookie tied to the home connection. If the ISP changes our IP, MAM rejects it
 with "mam_id expired or invalid" and book searches quietly lose MAM (this went
@@ -71,7 +82,7 @@ shown only once), and paste it into Prowlarr -> Indexers -> MyAnonamouse.
 ## Remove
 
 ```bash
-for l in uk.noblehaus.boot-recover uk.noblehaus.media-analysis-restart uk.noblehaus.kids-movies uk.noblehaus.mam-dynamic-ip; do
+for l in uk.noblehaus.boot-recover uk.noblehaus.media-analysis-restart uk.noblehaus.kids-movies uk.noblehaus.mam-dynamic-ip uk.noblehaus.docker-watchdog; do
   launchctl bootout gui/$(id -u)/$l; rm ~/Library/LaunchAgents/$l.plist
 done
 ```

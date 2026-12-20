@@ -4,11 +4,16 @@
 # (Retired the container 2026-05-25.)
 #
 # Two library drives, same folder names on each:
-#   HomeServer  (DRIVE_PATH)    Media/TV, Media/Movies  -> /tv, /movies          new content
-#   HomeServer2                 Media/TV, Media/Movies  -> /tv-hs2, /movies-hs2  older library (full)
-#   both drives                 Media/Kids Movies       -> /kids-movies, /kids-movies-hs2
-#                               (filled by scripts/kids-movies.py, docs/19-host-maintenance.md)
-# Sonarr/Radarr have a root folder for each; new adds default to HomeServer.
+#   HomeServer  (DRIVE_PATH)  whole drive -> /data   new content + Downloads + Books
+#       root folders: /data/Media/Movies, /data/Media/TV, /data/Media/Anime/{Movies,Series},
+#                     /data/Media/Kids Movies
+#   HomeServer2               Media/TV, Media/Movies, Media/Kids Movies
+#                             -> /tv-hs2, /movies-hs2, /kids-movies-hs2   older library (full)
+# HomeServer is ONE mount (/data) in qBittorrent, Radarr, Sonarr and Bazarr: Downloads and
+# Media on separate mounts look like different filesystems, so every import was a full
+# copy through OrbStack. On one mount Radarr/Sonarr hardlink instead (instant, no extra
+# space; deleting the torrent's files leaves the library copy). Imports to HomeServer2
+# still copy (different drive). Kids Movies is filled by scripts/kids-movies.py.
 
 services:
   radarr:
@@ -20,11 +25,8 @@ services:
       - TZ=Europe/London
     volumes:
       - radarr-config:/config
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Media/Movies:/movies
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Media/Anime/Movies:/anime-movies
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Downloads:/downloads
+      - ${DRIVE_PATH:-/Volumes/HomeServer}:/data   # whole drive: Downloads + Media + Books on one mount, so imports hardlink
       - /Volumes/HomeServer2/Media/Movies:/movies-hs2
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Media/Kids Movies:/kids-movies
       - /Volumes/HomeServer2/Media/Kids Movies:/kids-movies-hs2
     ports:
       - "7878:7878"
@@ -47,9 +49,7 @@ services:
       - TZ=Europe/London
     volumes:
       - sonarr-config:/config
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Media/TV:/tv
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Media/Anime/Series:/anime-series
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Downloads:/downloads
+      - ${DRIVE_PATH:-/Volumes/HomeServer}:/data   # whole drive: Downloads + Media + Books on one mount, so imports hardlink
       - /Volumes/HomeServer2/Media/TV:/tv-hs2
     ports:
       - "8989:8989"
@@ -72,12 +72,8 @@ services:
       - TZ=Europe/London
     volumes:
       - bazarr-config:/config
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Media/Movies:/movies
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Media/TV:/tv
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Media/Anime/Movies:/anime-movies
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Media/Anime/Series:/anime-series
+      - ${DRIVE_PATH:-/Volumes/HomeServer}:/data   # whole drive: Downloads + Media + Books on one mount, so imports hardlink
       - /Volumes/HomeServer2/Media/Movies:/movies-hs2
-      - ${DRIVE_PATH:-/Volumes/HomeServer}/Media/Kids Movies:/kids-movies
       - /Volumes/HomeServer2/Media/Kids Movies:/kids-movies-hs2
       - /Volumes/HomeServer2/Media/TV:/tv-hs2
     ports:

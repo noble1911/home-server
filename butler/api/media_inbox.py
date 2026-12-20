@@ -16,7 +16,7 @@ by hand. This module automates that:
    asked to rescan.
 
 Paths: butler-api sees the HomeServer drive at /mnt/external; qBittorrent,
-Sonarr and Radarr see the same folder as /downloads/Complete; the host agent
+Sonarr and Radarr see the same folder as /data/Downloads/Complete; the host agent
 needs real host paths (/Volumes/HomeServer/...). Keep the three in sync here.
 """
 
@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 # Where Complete lives from each vantage point
 INBOX_CONTAINER = os.path.join(settings.external_drive_path, "Downloads", "Complete")
-INBOX_ARR = "/downloads/Complete"
+INBOX_ARR = "/data/Downloads/Complete"
 INBOX_HOST = "/Volumes/HomeServer/Downloads/Complete"
 
 # Fallback destinations (host paths) for the plain move. Each drive has its

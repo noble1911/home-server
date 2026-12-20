@@ -4,6 +4,7 @@
 #   uk.noblehaus.media-analysis-restart  04:00 daily: restart macOS's leaking media-analysis daemons
 #   uk.noblehaus.kids-movies             05:00 daily: move kids' films into the Kids Movies library
 #   uk.noblehaus.mam-dynamic-ip          at login + 06:00 daily: tell MyAnonamouse our current IP
+#   uk.noblehaus.docker-watchdog         every 2 min: restart OrbStack if its Docker VM has frozen
 # See docs/19-host-maintenance.md. Idempotent: re-run to update.
 
 set -euo pipefail
@@ -88,4 +89,8 @@ install_agent uk.noblehaus.mam-dynamic-ip /usr/bin/python3 "${SCRIPT_DIR}/mam-dy
         <integer>0</integer>
     </dict>"
 
-echo -e "${GREEN}✓${NC} Logs: ~/Library/Logs/boot-recover.log, ~/Library/Logs/media-analysis-restart.log, ~/Library/Logs/kids-movies.log, ~/Library/Logs/mam-dynamic-ip.log"
+install_agent uk.noblehaus.docker-watchdog /usr/bin/python3 "${SCRIPT_DIR}/docker-watchdog.py" \
+"    <key>StartInterval</key>
+    <integer>120</integer>"
+
+echo -e "${GREEN}✓${NC} Logs: ~/Library/Logs/boot-recover.log, ~/Library/Logs/media-analysis-restart.log, ~/Library/Logs/kids-movies.log, ~/Library/Logs/mam-dynamic-ip.log, ~/Library/Logs/docker-watchdog/"
