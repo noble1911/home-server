@@ -50,5 +50,14 @@
     "players": "3–10 on their phones · TV optional",
     "image": "img/froths.jpg",
     "repo": "https://github.com/noble1911/froths-party"
+  },
+  {
+    "id": "sneaky-santa",
+    "name": "Sneaky Santa",
+    "path": "sneaky-santa/",
+    "tagline": "Secret Santa with a twist: wrap a ridiculous present for your person, then guess who sent yours.",
+    "players": "3–20 on their phones · TV for the big screen",
+    "image": "img/sneaky-santa.jpg",
+    "repo": "https://github.com/noble1911/sneaky-santa"
   }
 ]
